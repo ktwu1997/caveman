@@ -463,7 +463,11 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			// raw, and a conversation is held to the form its longest lineage was
 			// cached in (raw_pin.go): once a turn of it streamed, it stays raw. A
 			// stream after compressed turns is the one bust this path cannot avoid.
-			serverRetrieveAllowed := serverRetrieve && !meta.Stream && !s.heldRawByStream(adapter, meta, body)
+			// A background Responses job can call tools after the POST returns and
+			// the proxy's synchronous retrieval loop has exited.
+			serverRetrieveAllowed := serverRetrieve && !meta.Stream &&
+				!(providerUsesResponsesTools(meta.Provider, meta.Endpoint) && responsesBackground(body)) &&
+				!s.heldRawByStream(adapter, meta, body)
 			// Marker-only compression needs a recovery path the caller can actually reach.
 			// PAYG keeps its pre-existing MCP-recovery rule; subscription and OAuth go
 			// exclusively through the live-zone predicate above (which itself requires MCP

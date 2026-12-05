@@ -407,6 +407,13 @@ func providerUsesResponsesTools(provider, routePath string) bool {
 	return providerUsesOpenAITools(provider) && strings.HasSuffix(strings.ToLower(strings.TrimSpace(routePath)), "/responses")
 }
 
+func responsesBackground(body []byte) bool {
+	var request struct {
+		Background bool `json:"background"`
+	}
+	return json.Unmarshal(body, &request) == nil && request.Background
+}
+
 func providerUsesGeminiTools(provider, routePath string) bool {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	return (provider == "gemini" || provider == "vertex") && strings.HasSuffix(strings.ToLower(strings.TrimSpace(routePath)), ":generatecontent")

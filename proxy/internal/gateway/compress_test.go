@@ -471,6 +471,39 @@ const responsesRetrieveCallResp = `{"id":"resp_retrieve","object":"response","st
 
 const responsesFinalResp = `{"id":"resp_final","object":"response","status":"completed","model":"gpt-5.5","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":1000,"output_tokens":20,"total_tokens":1020}}`
 
+func TestCompressModeResponsesBackgroundPassesThrough(t *testing.T) {
+	original := strings.Repeat("the quick brown fox jumps over the lazy dog and keeps running. ", 20)
+	reqBody := `{"model":"gpt-5.5","stream":false,"background":true,"input":[{"role":"user","content":[{"type":"input_text","text":` + strconv.Quote(original) + `}]}]}`
+	const queued = `{"id":"resp_background","object":"response","status":"queued","model":"gpt-5.5","output":[]}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read upstream request: %v", err)
+		} else if strings.Contains(string(body), retrieveToolName) {
+			t.Error("background Responses request contained the proxy's synchronous caveman_retrieve tool")
+		} else if string(body) != reqBody {
+			t.Error("background Responses request did not reach upstream byte-identically")
+		}
+		w.Header().Set("content-type", "application/json")
+		_, _ = io.WriteString(w, queued)
+	}))
+	defer upstream.Close()
+	comp := &stubCompressor{out: []byte("X"), before: 200, after: 4}
+	srv := newCompressTestServer(t, upstream.URL, &captureSink{}, comp)
+	defer srv.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(reqBody))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || rec.Body.String() != queued {
+		t.Fatalf("background response = %d %s, want 200 %s", rec.Code, rec.Body.String(), queued)
+	}
+	if comp.calls != 0 || comp.storeCalls != 0 {
+		t.Errorf("background request compressed %d blocks and stored %d originals, want neither", comp.calls, comp.storeCalls)
+	}
+}
+
 func TestCompressModeResponsesRetrieveRoundTrip(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
