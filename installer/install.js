@@ -286,7 +286,7 @@ const PROVIDERS = [
   // migrator, Foundry, a neovim manager), so those need the agent's dir too.
   { id: 'hermes',     label: 'Hermes Agent',        mech: 'native hermes skills copy',     detect: 'command:hermes' },
   { id: 'aider-desk', label: 'Aider Desk',          mech: 'native skills copy',   detect: 'command:aider-desk||macapp:aider-desk', profile: 'aider-desk' },
-  { id: 'antigravity-cli', label: 'Antigravity CLI', mech: 'agy plugin install',           detect: 'command:agy' },
+  { id: 'antigravity-cli', label: 'Antigravity CLI', mech: 'agy plugin install',           detect: () => antigravityCliCommand() !== null },
   { id: 'amp',        label: 'Sourcegraph Amp',     mech: 'npx skills add (amp)',          detect: 'command:amp',             profile: 'amp' },
   { id: 'bob',        label: 'IBM Bob',             mech: 'npx skills add (bob)',          detect: 'command:bob&&dir:$HOME/.bob', profile: 'bob' },
   { id: 'codebuddy',  label: 'CodeBuddy Code',      mech: 'npx skills add (codebuddy)',    detect: 'command:codebuddy', profile: 'codebuddy' },
@@ -409,6 +409,7 @@ function macAppPresent(name) {
 
 // `||` separates alternatives; `&&` joins terms that must all hold.
 function detectMatch(spec) {
+  if (typeof spec === 'function') return spec();
   if (!spec) return false;
   return spec.split('||').some((clause) => {
     const terms = clause.split('&&').map((t) => t.trim()).filter(Boolean);
@@ -476,9 +477,9 @@ function spawnXplat(cmd, args, opts) {
 function runSpawn(cmd, args, opts, dry) {
   // Display only: quote what a pasted line would mangle (`--skill *` globbed
   // to cwd). The spawn below gets the raw argv, no shell.
-  const shown = args.map(a => /[^\w@%+=:,./-]/.test(a) ? shellEscape(a) : a).join(' ');
-  if (dry) { process.stdout.write(`  would run: ${cmd} ${shown}\n`); return { status: 0 }; }
-  process.stdout.write(`  $ ${cmd} ${shown}\n`);
+  const shown = [cmd, ...args].map(a => /[^\w@%+=:,./-]/.test(a) ? shellEscape(a) : a).join(' ');
+  if (dry) { process.stdout.write(`  would run: ${shown}\n`); return { status: 0 }; }
+  process.stdout.write(`  $ ${shown}\n`);
   const result = spawnXplat(cmd, args, Object.assign({ stdio: 'inherit' }, opts || {}));
   if (result && result.error) process.stderr.write(`  ${result.error.message}\n`);
   return result;
@@ -1259,6 +1260,21 @@ function installHermes(ctx) {
 const AGY_PLUGIN_NAME = 'caveman';
 const AGY_SKILL_DIRS = HERMES_SKILL_DIRS;
 
+function antigravityCliCommand() {
+  if (hasCmd('agy')) return 'agy';
+  // Google's installer puts agy here before the shell picks up its PATH update.
+  if (IS_WIN) {
+    const localAppData = process.env.LOCALAPPDATA;
+    if (!localAppData || !path.isAbsolute(localAppData)) return null;
+    return PORTABLE.resolveWindowsCommand(path.join(localAppData, 'agy', 'bin', 'agy'));
+  }
+  const command = path.join(os.homedir(), '.local', 'bin', 'agy');
+  try {
+    fs.accessSync(command, fs.constants.X_OK);
+    return safeStat(command, 'isFile') ? command : null;
+  } catch (_) { return null; }
+}
+
 function installAntigravityCli(ctx) {
   const { say, note, warn, opts, repoRoot, results } = ctx;
   results.detected++;
@@ -1269,9 +1285,10 @@ function installAntigravityCli(ctx) {
     process.stdout.write('\n');
     return;
   }
+  const agy = antigravityCliCommand() || 'agy';
   if (opts.dryRun) {
     note(`  would stage a ${AGY_PLUGIN_NAME} plugin (${AGY_SKILL_DIRS.length} skills + rules/AGENTS.md)`);
-    runSpawn('agy', ['plugin', 'install', `<staging>/${AGY_PLUGIN_NAME}`], null, true);
+    runSpawn(agy, ['plugin', 'install', `<staging>/${AGY_PLUGIN_NAME}`], null, true);
     results.installed.push('antigravity-cli');
     process.stdout.write('\n');
     return;
@@ -1288,7 +1305,7 @@ function installAntigravityCli(ctx) {
     for (const name of AGY_SKILL_DIRS) {
       fs.cpSync(path.join(repoRoot, 'skills', name), path.join(pluginDir, 'skills', name), { recursive: true });
     }
-    if (spawnOk(runSpawn('agy', ['plugin', 'install', pluginDir], null, false))) {
+    if (spawnOk(runSpawn(agy, ['plugin', 'install', pluginDir], null, false))) {
       results.installed.push('antigravity-cli');
       note('  new agy sessions start in caveman mode; `agy plugin disable caveman` turns it off');
     } else {
@@ -2417,10 +2434,11 @@ function uninstall(ctx) {
   }
 
   // Antigravity CLI plugin. agy owns its copy; same idempotency probe as gemini.
-  if (hasCmd('agy')) {
-    const probe = captureSpawn('agy', ['plugin', 'list']);
+  const agy = antigravityCliCommand();
+  if (agy) {
+    const probe = captureSpawn(agy, ['plugin', 'list']);
     if (spawnOk(probe) && /"name":\s*"caveman"/.test(probe.stdout || '')) {
-      const r = runSpawn('agy', ['plugin', 'uninstall', AGY_PLUGIN_NAME], null, opts.dryRun);
+      const r = runSpawn(agy, ['plugin', 'uninstall', AGY_PLUGIN_NAME], null, opts.dryRun);
       if (spawnOk(r)) ok('  removed the Antigravity CLI plugin');
       else cleanupFailed = true;
     }

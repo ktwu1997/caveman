@@ -237,8 +237,10 @@ there: for VS Code Copilot Chat, use `--with-init` for always-on.
 
 ### Antigravity CLI
 
-With `agy` on your PATH, `--only antigravity-cli` builds a small `caveman`
-plugin (the skills plus one always-on rule) and installs it with
+The installer looks for `agy` on PATH, then checks Google's default install
+directory if the shell has yet to pick up the PATH change. To install only
+for Antigravity CLI, use `--only antigravity-cli`. The installer builds a
+`caveman` plugin with the skills and one always-on rule, then runs
 `agy plugin install`. Every new `agy` session then talks caveman. Checked with
 agy 1.2.17.
 
